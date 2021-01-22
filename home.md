@@ -220,3 +220,89 @@ class BowlingGameTest < MiniTest::Unit::TestCase
   end
 end
 ```
+
+## 第三章
+
+### テスト4 スペアの時のテスト
+
+```ruby
+  def test_get_spare
+    @game.record_shot(3)
+    @game.record_shot(7) #10 + 4 = 14
+    @game.record_shot(4)
+    record_many_shots(17, 0)
+    assert_equal 18, @game.score
+  end
+```
+ボーナスを加味していないので現状はもちろんエラーになる
+
+### 設計の変更方針
+* 目の前の問題(スペアを計算できないこと)を引き起こしている原因は何か?
+* その問題はどうしたら解決できるか?
+* 変更する時の手順はどうするか
+
+### スペアフラグの導入
+スペアフラグを設定してみる
+records(pins)メソッドに合計値が10になったらフラグを立てる、
+スペアフラグがtrueであれば直前にスペアをとっているので今の投球のピン数をさらに加算する
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @score == 10
+      @spare = true
+    end
+  end
+
+  def score
+    @score
+  end
+end
+```
+これでテストを実行するとスペアのテストはうまくいくが、前書いた全て1ピン倒す場合のテストが失敗する。
+原因は5フレーム目で合計スコアが10になってしまいスペアでもないのにボーナスが入ってしまうから。
+
+### 直前の投球内容を管理できるように変更
+そこで直前の投球を内部で管理できるように変更してみる
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @lastpins + pins == 10
+      @spare = true
+    end
+
+    @lastpins = pins
+  end
+
+  def score
+    @score
+  end
+end
+```
+今度は全てのテストがパスするようになった
