@@ -234,14 +234,17 @@ end
     assert_equal 18, @game.score
   end
 ```
+
 ボーナスを加味していないので現状はもちろんエラーになる
 
 ### 設計の変更方針
+
 * 目の前の問題(スペアを計算できないこと)を引き起こしている原因は何か?
 * その問題はどうしたら解決できるか?
 * 変更する時の手順はどうするか
 
 ### スペアフラグの導入
+
 スペアフラグを設定してみる
 records(pins)メソッドに合計値が10になったらフラグを立てる、
 スペアフラグがtrueであれば直前にスペアをとっているので今の投球のピン数をさらに加算する
@@ -272,11 +275,14 @@ class BowlingGame
   end
 end
 ```
+
 これでテストを実行するとスペアのテストはうまくいくが、前書いた全て1ピン倒す場合のテストが失敗する。
 原因は5フレーム目で合計スコアが10になってしまいスペアでもないのにボーナスが入ってしまうから。
 
 ### 直前の投球内容を管理できるように変更
+
 そこで直前の投球を内部で管理できるように変更してみる
+
 ```ruby
 class BowlingGame
   def initialize
@@ -305,4 +311,153 @@ class BowlingGame
   end
 end
 ```
+
 今度は全てのテストがパスするようになった
+
+### さらにテストを追加
+
+下記のテストを追加してみる
+
+* 第1投目: 2ピン倒す
+* 第2投目: 5ピン倒す
+* 第3投目: 5ピン倒す
+* 第4投目: 1ピン倒す
+* 残り16投: すべてガター
+
+```ruby
+def test_spare_is_madeup_only_evenshot
+  @game.record_shot(2)
+  @game.record_shot(5)
+  @game.record_shot(5) #直前の投球との合計は10だがフレームが異なるのでスペアではない
+  @game.record_shot(1)
+  record_many_shots(16, 0)
+  assert_equal 13, @game.score
+end
+```
+
+このテストを追加して実行するとエラーになる
+理由は3投目の時に直前の2投目との合計は10ピンだが、フレームが異なるのでスペアは成立しないのに現状ではそのケースをスペア判定してしまうから。
+
+新しくフレームの何投目かを管理する変数を定義して正しくスペア判定ができるように変更してみる
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+  end
+
+  def record_shot(pins)
+    @score += pins
+
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @shot_no == 2 && @lastpins + pins == 10
+      @spare = true
+    end
+
+    @lastpins = pins
+
+    if(@shot_no == 1)
+      @shot_no = 2
+    else
+      @shot_no = 1
+    end
+  end
+
+  def score
+    @score
+  end
+end
+```
+
+今度は無事にテストが通るようになった。
+
+## 第四章
+
+### ストライクの時のテストを追加する
+
+ストライクの時を以下のようなケースで想定してテストを書いてみる
+
+* 第一投目: 10ピン倒す(ストライク)
+* 第一投目: 3ピン倒す
+* 第一投目: 3ピン倒す
+* 第一投目: 1ピン倒す
+* 第一投目: 全てガター
+
+```ruby
+def test_get_strike
+  @game.record_shot(10) #10 + 3 + 3
+  @game.record_shot(3)
+  @game.record_shot(3)
+  @game.record_shot(1)
+  record_many_shots(15, 0) #全体では15投になる
+  assert_equal 23, @game.score
+end
+```
+
+テストが失敗することを確認
+
+### ストライクの仕様を満たすためのコードを記述
+
+@strike_bornus_countという変数を追加し、現在の投球がストライクのボーナス適用対象かどうかを判定できるように変更する。
+
+例えばストライクをとる(pinsが10の投球)で@strike_bornus_countに2をセットし、@strike_bornus_countが0以上であればボーナス適用対象の投球とみなすようにする。
+
+つまり次の投球ではボーナスを適用と同時に@strike_bornus_countをデクリメント、次の投球でも同様に処理する
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+    @strike_bornus_count = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @shot_no == 2 && @lastpins + pins == 10
+      @spare = true
+    end
+
+    if @strike_bornus_count > 0
+      @score += pins
+      @strike_bornus_count -= 1
+    end
+
+    if pins == 10
+      @strike_bornus_count = 2
+    end
+
+    @lastpins = pins
+
+    if(@shot_no == 1)
+      @shot_no = 2
+    else
+      @shot_no = 1
+    end
+  end
+
+  def score
+    @score
+  end
+end
+```
+
+この状態でテストを実行すると全てパスする
+
+### リファクタリング
+
