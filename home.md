@@ -461,3 +461,221 @@ end
 
 ### リファクタリング
 
+メソッドの抽出を行って、リファクタリングする
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+    @strike_bornus_count = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+    calc_spare_bonus(pins)
+    calc_strike_bonus(pins)
+    @lastpins = pins
+    proceed_next_shot
+  end
+
+  def score
+    @score
+  end
+
+  private
+
+  def proceed_next_shot
+    if(@shot_no == 1)
+      @shot_no = 2
+    else
+      @shot_no = 1
+    end
+  end
+
+  def calc_strike_bonus(pins)
+    if @strike_bornus_count > 0
+      @score += pins
+      @strike_bornus_count -= 1
+    end
+
+    if pins == 10
+      @strike_bornus_count = 2
+    end
+  end
+
+  def calc_spare_bonus(pins)
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @shot_no == 2 && @lastpins + pins == 10
+      @spare = true
+    end
+  end
+end
+```
+
+テストを実行してGreenのままであれば問題なく修正できている
+
+### 連続ストライク(ダブル)の時のテストを追加する
+
+連続ストライクを実装するために下記のテストを記述する
+
+* 第1投目: 10ピン倒す(ストライク)
+* 第2投目: 10ピン倒す(ストライク)
+* 第3投目: 3ピン倒す
+* 第4投目: 1ピン倒す
+* 残り14投: 全てガター
+
+```ruby
+def test_get_double
+  @game.record_shot(10) #10 + 10 + 3
+  @game.record_shot(10) #10 + 3 + 1
+  @game.record_shot(3)
+  @game.record_shot(1)
+  record_many_shots(14, 0) #全体では18投になる
+  assert_equal 41, @game.score
+end
+```
+
+### 連続ストライクを実装する
+
+ダブルの時は@strike_bornus_countが1残っているにも関わらず、calc_strike_bornusにて2にリセットされてしまうため、1回目のストライクに対応する2回目のボーナスが現状のロジックだと加算されない問題がある
+
+@double_bornus_count変数を別途用意して対応してみる
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+    @strike_bornus_count = 0
+    @double_bornus_count = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+    calc_spare_bonus(pins)
+    calc_strike_bonus(pins)
+    @lastpins = pins
+    proceed_next_shot
+  end
+
+  def score
+    @score
+  end
+
+  private
+
+  def proceed_next_shot
+    if(@shot_no == 1)
+      @shot_no = 2
+    else
+      @shot_no = 1
+    end
+  end
+
+  def calc_strike_bonus(pins)
+    if @strike_bornus_count > 0
+      @score += pins
+      @strike_bornus_count -= 1
+    end
+
+    if @double_bornus_count > 0
+      @score += pins
+      @double_bornus_count -= 1
+    end
+
+    if pins == 10
+      if @strike_bornus_count == 0
+        @strike_bornus_count = 2
+      else
+        @double_bornus_count = 2
+      end
+    end
+  end
+
+  def calc_spare_bonus(pins)
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if @shot_no == 2 && @lastpins + pins == 10
+      @spare = true
+    end
+  end
+end
+```
+
+無事にテストが通ればOK
+
+### 3連続ストライク(ターキー)のテストケースを追加する
+
+同じくターキーの場合のテストケースを実装する
+
+* 第一投: 10ピン倒す(ストライク)
+* 第二投: 10ピン倒す(ストライク)
+* 第三投: 10ピン倒す(ストライク)
+* 第四投: 3ピン倒す
+* 第五投: 1ピン倒す
+* 残り12投: 全てガター
+
+```ruby
+def test_get_turkey
+  @game.record_shot(10) # 10 + 10 + 10
+  @game.record_shot(10) # 10 + 10 + 3
+  @game.record_shot(10) # 10 + 3 + 1
+  @game.record_shot(3)
+  @game.record_shot(1)
+  record_many_shots(12, 0) #全体では17投になる
+  assert_equal 71, @game.score
+end
+```
+
+この場合は既存の処理を修正しなくても問題なくテストはパスする
+
+## 第五章
+
+これまでやってきたのは主に「振る舞い」「事前条件/事後条件(結果)」を扱う**動的設計**で、
+今回からは「インターフェース」や「名前」といった**静的設計**にシフトしていく
+
+### スペアとストライクの複合テストケース(動的設計の総仕上げ)
+
+以下のテストケースを実装する
+
+* 第一投: 10ピン倒す(ストライク)
+* 第二投: 5ピン倒す
+* 第三投: 5ピン倒す(スペア)
+* 第四投: 3ピン倒す
+* 残り15投: 全てガター
+
+```ruby
+def test_composite_case_spare_strike
+  @game.record_shot(10) # 10 + 5 + 5
+  @game.record_shot(5)
+  @game.record_shot(5) # 5 + 3
+  @game.record_shot(3)
+  record_many_shots(15, 0) #全体では19投になる
+  assert_equal 36, @game.score
+end
+```
+
+テストを実行すると失敗する。
+原因はスペアとなる3投目だが、1投目でストライクを取ったことで@shot_noがずれてしまっている
+（フレーム内では2投目だが1投目として判定されておりスペアが成立していない）
+
+スペアの判定の時にストライクのボーナスを確認、2の時は強制的に1にしてみる
+
+```ruby
+test
+```
+
+
+
