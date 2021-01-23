@@ -672,8 +672,298 @@ end
 （フレーム内では2投目だが1投目として判定されておりスペアが成立していない）
 
 スペアの判定の時にストライクのボーナスを確認、2の時は強制的に1にしてみる
+(@strike_bornus_countが2の時はストライク直後のはずなので、フレームにおける1投目になるはず)
 
 ```ruby
-test
+def proceed_next_shot
+  if(@shot_no == 1 && @strike_bornus_count < 2)
+    @shot_no = 2
+  else
+    @shot_no = 1
+  end
+end
 ```
 
+これでテストは通る
+
+### テスト9: 連続ストライク(ダブル)とスペアの組み合わせをテストする
+
+続けて連続ストライクとスペアが発生する場合のテストを考えてみる
+
+```ruby
+def test_composite_case_spare_double
+  @game.record_shot(10) # 10 + 10 + 5
+  @game.record_shot(10) # 10 + 5 + 5
+  @game.record_shot(5)
+  @game.record_shot(5) # 5 + 3
+  @game.record_shot(3)
+  record_many_shots(13, 0) #全体では18投になる
+  assert_equal 61, @game.score
+end
+```
+
+テストを実行するとエラーになる
+テスト8との違いを考えてみると、単発ストライクか連続ストライクかの違いなので@double_bornus_countが怪しいことがわかる
+
+以下のように修正してテストが通るようになる
+
+```ruby
+def proceed_next_shot
+  if(@shot_no == 1 && @strike_bornus_count < 2 && @double_bornus_count < 2)
+    @shot_no = 2
+  else
+    @shot_no = 1
+  end
+end
+```
+
+### リファクタリング
+
+テストが通る状態になったのでリファクタリングを行う
+
+* スペアとストライクの判定条件をメソッドに切り出し
+* ストライクと連続ストライクのボーナスカウントロジックをメソッドに切り出し
+
+```ruby
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+    @strike_bornus_count = 0
+    @double_bornus_count = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+    calc_spare_bonus(pins)
+    calc_strike_bonus(pins)
+    @lastpins = pins
+    proceed_next_shot
+  end
+
+  def score
+    @score
+  end
+
+  private
+
+  def proceed_next_shot
+    if(@shot_no == 1 && @strike_bornus_count < 2 && @double_bornus_count < 2)
+      @shot_no = 2
+    else
+      @shot_no = 1
+    end
+  end
+
+  def calc_strike_bonus(pins)
+    add_strike_bonus(pins)
+    add_double_bonus(pins)
+
+    if strike?(pins)
+      recognize_strike_bonus
+    end
+  end
+
+  def calc_spare_bonus(pins)
+    if @spare
+      @score += pins
+      @spare = false
+    end
+
+    if spare?(pins)
+      @spare = true
+    end
+  end
+
+  def spare?(pins)
+    @shot_no == 2 && @lastpins + pins == 10
+  end
+
+  def strike?(pins)
+    pins == 10
+  end
+
+  def recognize_strike_bonus
+    if @strike_bornus_count == 0
+      @strike_bornus_count = 2
+    else
+      @double_bornus_count = 2
+    end
+  end
+
+  def add_strike_bonus(pins)
+    if @strike_bornus_count > 0
+      @score += pins
+      @strike_bornus_count -= 1
+    end
+  end
+
+  def add_double_bonus(pins)
+    if @double_bornus_count > 0
+      @score += pins
+      @double_bornus_count -= 1
+    end
+  end
+end
+```
+
+修正前と変わらずテストが通るのでうまくいっている
+
+### テスト10: フレーム単位での得点を取得する処理を追加する
+
+まずは全ての投球がガターの時に、第1フレームの点数を返すテストを書いてみる
+
+```ruby
+def test_1st_frame_score_all_gutter
+  record_many_shots(20, 0)
+  assert_equal 0, @game.frame_score(1)
+end
+```
+
+テストを通すためだけにとりあえず0を返すメソッドを実装する
+
+```ruby
+def frame_score(frame_no)
+  0
+end
+```
+
+この後は全ての投球で1ピンのみ倒した時を...
+とやっていくと第一章からの繰り返しになってしまう...
+
+### 静的設計の見直し
+
+TDDをやっているとこのように「手詰まり感」が出てくることがある
+そんな時は一度静的設計を見直してみると解決することがある
+
+現状はBowlingGameクラスだけしか使われていないが、新しくFrameクラスを導入して各フレームの得点数やボーナス点を記録できるようにしてみる
+
+* BowlingGameクラスの内部にFrameクラスのインスタンスを10個格納する@framesを作る
+* Frameクラスは@scoreと@bonusでフレームの得点数やボーナス点を管理する
+* BowlingGameのscoreは10個のFrameのscoreを合算して返すようにする
+* BowlingGameのrecord_shotは現在のFrameのrecord_shotを呼び出すようにする
+* BowlingGameのframe_scoreは指定されたFrameのscoreを返す
+
+### テスト11: Frameクラスとテストの導入
+
+frame.rbとframe_test.rbファイルを作成し、簡易的なテストと実装を追加する
+
+```ruby
+require 'minitest/autorun'
+require_relative 'frame'
+
+class FrameTest < MiniTest::Unit::TestCase
+  def test_all_shots_gutter
+    frame = Frame.new
+    frame.record_shot(0)
+    frame.record_shot(0)
+    assert_equal 0, frame.score
+  end
+end
+```
+
+```ruby
+class Frame
+  def record_shot(pins)
+  end
+
+  def score
+    0
+  end
+end
+```
+
+新しいテストを実行して問題なくパスすればOK
+
+### テスト12: Frameクラスで2投とも1ピンずつ倒した時のテスト
+
+2投とも1ピンずつ倒した時のテストケースを作成する
+
+```ruby
+def test_all_shots_get_1pin
+  frame = Frame.new
+  frame.record_shot(1)
+  frame.record_shot(1)
+  assert_equal 2, frame.score
+end
+```
+
+テストが通るように実装する
+
+```ruby
+class Frame
+  def initialize
+    @score = 0
+  end
+
+  def record_shot(pins)
+    @score += pins
+  end
+
+  def score
+    @score
+  end
+end
+```
+
+問題なくテストが通ることを確認できたら次に進む
+
+### FrameクラスをBlowlingGameクラスに組み込む
+
+BlowlingGameクラスはFrameクラスのインスタンスを保持するのでその構造を作る
+最低限テストが通るように変更していく
+
+* BowlingGameクラスにフレームを格納する変数を用意
+* BowlingGameクラスのフレームに投球の内容を記録するロジックを追加
+* BowlingGameクラスのframe_scoreメソッドの修正する
+
+```ruby
+require_relative 'frame' #Frameクラスを読み込み
+
+class BowlingGame
+  def initialize
+    @score = 0
+    @spare = false
+    @lastpins = 0
+    @shot_no = 1
+    @strike_bornus_count = 0
+    @double_bornus_count = 0
+    @frame = Frame.new #まずは1つだけ格納する。あとで配列にするので一旦このまま
+  end
+
+  def record_shot(pins)
+    @frame.record_shot(pins) #frameのスコアに内容を格納する
+    @score += pins
+    calc_spare_bonus(pins)
+    calc_strike_bonus(pins)
+    @lastpins = pins
+    proceed_next_shot
+  end
+
+  def score
+    @score
+  end
+
+  def frame_score(frame_no)
+    @frame.score #指定フレームのスコアを返す
+  end
+  
+  #(中略)
+end
+```
+
+テストを実行して問題なくパスすればOK
+最低限の繋ぎこみができた
+
+続けて親であるBowlingGameクラスにある処理のうち、子のFrameクラスに移すものを整理する
+
+* 投球内容の記録
+* フレーム完了判定
+* 投球結果判定(ストライクやスペアなど)
+* ボーナスの保持
+* 記録した点数を返す
+
+コツはMECE(Mutually Exclusive and Collectively Exhaustive)に考えること。
+つまり「もれなくダブりなく」で、クラスの役割が重複していないか漏れていないかという視点で確認していく。
